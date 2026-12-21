@@ -1,7 +1,7 @@
 from functools import lru_cache
 
 import jwt
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 from jwt import PyJWKClient, PyJWKClientError
 
 from app.core.config import settings
