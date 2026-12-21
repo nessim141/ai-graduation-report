@@ -1,0 +1,36 @@
+<main class="shell">
+  <section class="hero">
+    <p class="eyebrow">AI Graduation Presentation Generator</p>
+    <h1>Turn a report into a defense-ready presentation.</h1>
+    <p class="subtitle">{{ status }}</p>
+  </section>
+
+  <section class="workspace">
+    <div class="auth-bar">
+      <span *ngIf="signedIn">{{ userName }}</span>
+      <button type="button" *ngIf="!signedIn" (click)="signIn()">Sign in with Microsoft</button>
+      <div id="googleSignInButton" *ngIf="!signedIn && googleEnabled"></div>
+      <button type="button" class="google-unconfigured" *ngIf="!signedIn && !googleEnabled" (click)="signInGoogle()">Sign in with Google</button>
+      <button type="button" class="secondary" *ngIf="signedIn" (click)="signOut()">Sign out</button>
+    </div>
+    <div class="upload-card">
+      <label for="report">Upload graduation report</label>
+      <input id="report" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" (change)="upload($event)">
+    </div>
+
+    <div class="actions">
+      <button type="button" (click)="generate()">Create 20 slides</button>
+      <button type="button" class="secondary" [disabled]="!presentation" (click)="download()">Export PowerPoint</button>
+    </div>
+
+    <div class="slides" *ngIf="presentation">
+      <article class="slide-card" *ngFor="let slide of presentation.slides">
+        <span>{{ slide.slide_number }}</span>
+        <h2>{{ slide.title }}</h2>
+        <ul>
+          <li *ngFor="let point of slide.key_points">{{ point }}</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+</main>

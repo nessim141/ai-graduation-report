@@ -1,0 +1,19 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./storage:/app/storage
+    env_file:
+      - ./.env
+  frontend:
+    build:
+      context: ./frontend/graduation-ui
+    ports:
+      - "4200:80"
+    env_file:
+      - ./.env
+    depends_on:
+      - backend
