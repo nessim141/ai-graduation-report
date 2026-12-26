@@ -24,10 +24,7 @@ def is_configured() -> bool:
 
 @lru_cache(maxsize=1)
 def _get_search_client() -> SearchClient:
-    if not settings.azure_search_endpoint:
-        raise AzureIntegrationError("azure_ai_search", "Azure AI Search is not configured.")
-    if settings.azure_search_auth_mode != "entra":
-        raise AzureIntegrationError("azure_ai_search", "Azure AI Search must use Microsoft Entra ID.")
+    settings.validate_search_auth_configuration()
     try:
         return SearchClient(
             endpoint=settings.azure_search_endpoint,
@@ -269,8 +266,7 @@ def check_index_access(timeout: float) -> None:
 
 def inspect_index_schema(timeout: float | None = None) -> dict[str, Any]:
     """Read the existing index definition without creating or changing it."""
-    if not settings.azure_search_endpoint:
-        raise AzureIntegrationError("azure_ai_search", "Azure AI Search is not configured.")
+    settings.validate_search_auth_configuration()
     try:
         client = SearchIndexClient(
             endpoint=settings.azure_search_endpoint,

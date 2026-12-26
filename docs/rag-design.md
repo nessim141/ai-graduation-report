@@ -72,7 +72,7 @@ The response should include a retrieval sufficiency signal based on configurable
 
 ## Configuration and cost considerations
 
-Required deployment settings include Search endpoint/index, embedding deployment, vector dimensions/profile and model endpoint/deployment names. Azure credentials come from `DefaultAzureCredential` locally or managed identity in Azure. Do not assume that Azure AI Search is free or that a given tier supports vector/semantic features; verify regional availability, tier limits and current pricing before provisioning.
+Required deployment settings include Search endpoint/index, embedding deployment, vector dimensions/profile and model endpoint/deployment names. Development authenticates to Search with Azure CLI credentials; production uses the configured user-assigned managed identity without developer-credential fallback. Do not assume that Azure AI Search is free or that a given tier supports vector/semantic features; verify regional availability, tier limits and current pricing before provisioning.
 
 ## Implementation acceptance criteria
 

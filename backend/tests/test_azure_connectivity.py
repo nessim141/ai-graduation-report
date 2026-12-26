@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.core.auth import Principal, require_principal
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.main import app
 from app.repositories import postgres_repository
 from app.services import azure_health, azure_openai_model_gateway, blob_storage, search_service
@@ -85,6 +85,7 @@ def test_health_check_marks_slow_service_timed_out_and_runs_other_checks(monkeyp
 def test_azure_health_endpoint_is_accessible_in_development(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "auth_required", False)
+    monkeypatch.setattr(Settings, "validate_auth_configuration", lambda self: None)
     monkeypatch.setattr(
         "app.main.check_azure_services",
         lambda: {
@@ -108,6 +109,11 @@ def test_azure_health_endpoint_requires_configured_admin_outside_development(mon
     monkeypatch.setattr(settings, "app_env", "production")
     monkeypatch.setattr(settings, "auth_required", True)
     monkeypatch.setattr(settings, "azure_health_admin_subjects", "azure-admin")
+    monkeypatch.setattr(Settings, "validate_auth_configuration", lambda self: None)
+    monkeypatch.setattr(
+        "app.main.get_azure_credential",
+        lambda: type("Credential", (), {"get_token": lambda self, scope: object()})(),
+    )
     monkeypatch.setattr("app.main.check_azure_services", lambda: {})
     app.dependency_overrides[require_principal] = lambda: Principal("not-an-admin")
     try:
@@ -123,6 +129,11 @@ def test_azure_health_endpoint_allows_allowlisted_admin_outside_development(monk
     monkeypatch.setattr(settings, "app_env", "production")
     monkeypatch.setattr(settings, "auth_required", True)
     monkeypatch.setattr(settings, "azure_health_admin_subjects", "azure-admin")
+    monkeypatch.setattr(Settings, "validate_auth_configuration", lambda self: None)
+    monkeypatch.setattr(
+        "app.main.get_azure_credential",
+        lambda: type("Credential", (), {"get_token": lambda self, scope: object()})(),
+    )
     monkeypatch.setattr(
         "app.main.check_azure_services",
         lambda: {

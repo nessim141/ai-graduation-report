@@ -21,8 +21,12 @@ from app.api import routes
 def client(tmp_path, monkeypatch):
     original_repository = routes.repository
     routes.repository = SQLiteRepository(tmp_path / "test.sqlite3")
+    monkeypatch.setattr(routes.settings, "app_env", "development")
     monkeypatch.setattr(routes.settings, "storage_dir", str(tmp_path / "storage"))
     monkeypatch.setattr(routes.settings, "ai_analysis_provider", "rule_based")
+    monkeypatch.setattr(routes.settings, "database_backend", "sqlite")
+    monkeypatch.setattr(routes.settings, "search_backend", "local")
+    monkeypatch.setattr(routes.settings, "storage_backend", "local")
     app.dependency_overrides[require_principal] = lambda: Principal("test-user")
     with TestClient(app) as test_client:
         yield test_client
@@ -142,7 +146,8 @@ def test_first_prototype_flow_persists_overrides_and_exports_one_slide(client, t
     assert len(PptxFile(output).slides) == 1
 
 
-def test_pdf_section_analysis_retains_page_references(tmp_path):
+def test_pdf_section_analysis_retains_page_references(tmp_path, monkeypatch):
+    monkeypatch.setattr(routes.settings, "ai_analysis_provider", "rule_based")
     source = tmp_path / "chaptered-report.pdf"
     pdf = fitz.open()
     page = pdf.new_page()

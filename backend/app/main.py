@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router
-from app.core.azure_identity import get_azure_credential
+from app.core.azure_identity import close_azure_identity_clients, get_azure_credential
 from app.core.config import settings
 from app.core.structured_logging import configure_structured_logging
 from app.core.auth import Principal, require_principal
@@ -23,15 +23,18 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    configure_structured_logging()
-    if settings.applicationinsights_connection_string:
-        from azure.monitor.opentelemetry import configure_azure_monitor
-        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-
-        configure_azure_monitor(connection_string=settings.applicationinsights_connection_string)
-        FastAPIInstrumentor.instrument_app(app)
-        logger.info("Application Insights tracing enabled", extra={"integration": "application_insights"})
     try:
+        settings.validate_auth_configuration()
+        if settings.app_env == "production":
+            get_azure_credential().get_token("https://vault.azure.net/.default")
+        configure_structured_logging()
+        if settings.applicationinsights_connection_string:
+            from azure.monitor.opentelemetry import configure_azure_monitor
+            from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+            configure_azure_monitor(connection_string=settings.applicationinsights_connection_string)
+            FastAPIInstrumentor.instrument_app(app)
+            logger.info("Application Insights tracing enabled", extra={"integration": "application_insights"})
         yield
     finally:
         close_model_gateway()
@@ -40,9 +43,7 @@ async def lifespan(app: FastAPI):
         from app.services.search_service import close_search_client
 
         close_search_client()
-        if get_azure_credential.cache_info().currsize:
-            get_azure_credential().close()
-            get_azure_credential.cache_clear()
+        close_azure_identity_clients()
 
 
 app = FastAPI(

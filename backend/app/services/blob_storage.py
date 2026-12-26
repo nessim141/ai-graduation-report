@@ -35,7 +35,7 @@ def _get_blob_service(container: str) -> BlobServiceClient:
         if not account_url:
             raise AzureIntegrationError("blob_storage", "Azure Blob Storage is not configured.")
         try:
-            if settings.azure_storage_auth_mode == "sas":
+            if settings.app_env == "development":
                 settings.validate_blob_auth_configuration(container)
                 sas_by_container = {
                     settings.azure_storage_container_reports: settings.azure_storage_reports_sas,
@@ -44,6 +44,7 @@ def _get_blob_service(container: str) -> BlobServiceClient:
                 }
                 credential = (sas_by_container[container] or "").lstrip("?")
             else:
+                settings.validate_blob_auth_configuration(container)
                 credential = get_azure_credential()
             client = BlobServiceClient(
                 account_url=account_url,

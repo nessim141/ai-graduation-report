@@ -13,7 +13,7 @@ from openai import (
     RateLimitError,
 )
 
-from app.core.azure_identity import get_azure_credential
+from app.core.azure_identity import get_key_vault_secret
 from app.core.config import settings
 from app.core.telemetry import integration_span
 from app.services.azure_errors import AzureIntegrationError
@@ -78,24 +78,6 @@ def _client_error(exc: Exception, operation: str, deployment: str | None):
 
 
 @lru_cache(maxsize=1)
-def _get_project_client():
-    if settings.azure_auth_mode == "secrets":
-        raise ModelGatewayError(
-            "The configured credential mode uses an API key rather than a project client.",
-            code="invalid_client_mode",
-        )
-    try:
-        from azure.ai.projects import AIProjectClient
-
-        return AIProjectClient(
-            endpoint=settings.azure_foundry_endpoint,
-            credential=get_azure_credential(),
-        )
-    except (AzureError, ValueError) as exc:
-        raise _client_error(exc, "initialize_project_client", None) from exc
-
-
-@lru_cache(maxsize=1)
 def _get_openai_client():
     if not settings.azure_foundry_endpoint:
         raise ModelGatewayError(
@@ -104,22 +86,22 @@ def _get_openai_client():
         )
     try:
         settings.validate_foundry_auth_configuration()
-        if settings.azure_auth_mode == "secrets":
-            parsed = urlsplit(settings.azure_foundry_endpoint)
-            path = parsed.path.rstrip("/")
-            project_marker = "/api/projects/"
-            if project_marker in path:
-                path = path.split(project_marker, 1)[0]
-            if not path.endswith("/openai/v1"):
-                path = f"{path}/openai/v1"
-            base_url = urlunsplit((parsed.scheme, parsed.netloc, f"{path}/", "", ""))
-            return OpenAI(
-                api_key=settings.azure_foundry_api_key,
-                base_url=base_url,
-                timeout=settings.azure_foundry_timeout_seconds,
-                max_retries=settings.azure_foundry_max_retries,
-            )
-        return _get_project_client().get_openai_client().with_options(
+        parsed = urlsplit(settings.azure_foundry_endpoint)
+        path = parsed.path.rstrip("/")
+        project_marker = "/api/projects/"
+        if project_marker in path:
+            path = path.split(project_marker, 1)[0]
+        if not path.endswith("/openai/v1"):
+            path = f"{path}/openai/v1"
+        base_url = urlunsplit((parsed.scheme, parsed.netloc, f"{path}/", "", ""))
+        api_key = (
+            settings.azure_foundry_api_key
+            if settings.app_env == "development"
+            else get_key_vault_secret(settings.azure_foundry_api_key_secret_name)
+        )
+        return OpenAI(
+            api_key=api_key,
+            base_url=base_url,
             timeout=settings.azure_foundry_timeout_seconds,
             max_retries=settings.azure_foundry_max_retries,
         )
@@ -258,12 +240,8 @@ class AzureOpenAIModelGateway:
     def close(self) -> None:
         if _get_openai_client.cache_info().currsize:
             client = _get_openai_client()
-            if settings.azure_auth_mode == "secrets":
-                client.close()
+            client.close()
             _get_openai_client.cache_clear()
-        if _get_project_client.cache_info().currsize:
-            _get_project_client().close()
-            _get_project_client.cache_clear()
 
     @staticmethod
     def _record_usage(span: Any, usage: Any) -> None:

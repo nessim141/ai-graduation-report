@@ -72,6 +72,9 @@ def test_search_client_uses_a_longer_read_timeout_than_the_health_check(monkeypa
         def close(self):
             pass
 
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "azure_managed_identity_client_id", "uami-client-id")
+    monkeypatch.setattr(settings, "azure_search_auth_mode", "managed_identity")
     monkeypatch.setattr(settings, "azure_search_endpoint", "https://search.example")
     monkeypatch.setattr(settings, "azure_search_index_name", "index")
     monkeypatch.setattr(settings, "azure_search_connection_timeout_seconds", 120.0)
@@ -87,6 +90,7 @@ def test_search_client_uses_a_longer_read_timeout_than_the_health_check(monkeypa
 
     assert observed["connection_timeout"] == 120.0
     assert observed["read_timeout"] == 120.0
+    assert observed["credential"] == "credential"
 
 
 def test_search_indexing_uses_page_identifiers_and_embedding_vectors(monkeypatch):
@@ -146,33 +150,89 @@ def test_blob_upload_targets_configured_private_container_and_overwrites(monkeyp
     assert observed["payload"] == b"report bytes"
 
 
-def test_postgres_connection_uses_entra_token_and_requires_tls(monkeypatch):
-    observed = {}
+def test_blob_upload_download_and_delete_preserve_service_operations(monkeypatch):
+    observed = {"objects": {}}
 
-    class FakeCredential:
-        def get_token(self, scope):
-            observed["scope"] = scope
-            return SimpleNamespace(token="ephemeral-test-token")
+    class FakeBlobClient:
+        def __init__(self, blob_name):
+            self.blob_name = blob_name
+
+        def upload_blob(self, data, **kwargs):
+            observed["objects"][self.blob_name] = data
+
+        def download_blob(self):
+            payload = observed["objects"][self.blob_name]
+            return SimpleNamespace(readall=lambda: payload)
+
+        def delete_blob(self, **kwargs):
+            observed["objects"].pop(self.blob_name)
+            observed["delete_kwargs"] = kwargs
+
+    class FakeBlobService:
+        def get_blob_client(self, *, container, blob):
+            observed["container"] = container
+            return FakeBlobClient(blob)
+
+    monkeypatch.setattr(blob_storage, "_get_blob_service", lambda container: FakeBlobService())
+
+    blob_storage.upload_bytes("presentations", "project/output.pptx", b"presentation", "application/test")
+    downloaded = blob_storage.download_bytes("presentations", "project/output.pptx")
+    blob_storage.delete_blob("presentations", "project/output.pptx")
+
+    assert downloaded == b"presentation"
+    assert observed["container"] == "presentations"
+    assert observed["objects"] == {}
+    assert observed["delete_kwargs"] == {"delete_snapshots": "include"}
+
+
+def test_postgres_connection_uses_development_password_and_requires_tls(monkeypatch):
+    observed = {}
 
     def fake_connect(**kwargs):
         observed["connect"] = kwargs
         return object()
 
+    monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "azure_postgres_host", "postgres.example")
     monkeypatch.setattr(settings, "azure_postgres_user", "mapped-entra-user")
-    monkeypatch.setattr(settings, "azure_auth_mode", "entra")
-    monkeypatch.setattr(postgres_repository, "get_azure_credential", lambda: FakeCredential())
+    monkeypatch.setattr(settings, "azure_postgres_password", "development-password")
     monkeypatch.setattr(postgres_repository.psycopg, "connect", fake_connect)
 
     postgres_repository.open_postgres_connection(connect_timeout=3, statement_timeout_ms=3000)
 
-    assert observed["scope"] == "https://ossrdbms-aad.database.windows.net/.default"
-    assert observed["connect"]["password"] == "ephemeral-test-token"
+    assert observed["connect"]["password"] == "development-password"
     assert observed["connect"]["sslmode"] == "require"
     assert observed["connect"]["dbname"] == settings.azure_postgres_database
     assert observed["connect"]["connect_timeout"] == 3
     assert observed["connect"]["options"] == "-c statement_timeout=3000"
     assert "password" not in observed["connect"]["host"]
+
+
+def test_postgres_production_connection_reads_password_from_key_vault(monkeypatch):
+    observed = {}
+
+    def fake_connect(**kwargs):
+        observed.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "azure_managed_identity_client_id", "uami-client-id")
+    monkeypatch.setattr(settings, "azure_postgres_host", "postgres.example")
+    monkeypatch.setattr(settings, "azure_postgres_user", "application-user")
+    monkeypatch.setattr(settings, "azure_postgres_password", None)
+    monkeypatch.setattr(settings, "azure_postgres_password_secret_name", "pg-password")
+    def fake_get_secret(name):
+        observed["secret_name"] = name
+        return "vault-password"
+
+    monkeypatch.setattr(postgres_repository, "get_key_vault_secret", fake_get_secret)
+    monkeypatch.setattr(postgres_repository.psycopg, "connect", fake_connect)
+
+    postgres_repository.open_postgres_connection()
+
+    assert observed["secret_name"] == "pg-password"
+    assert observed["password"] == "vault-password"
+    assert observed["sslmode"] == "require"
 
 
 def test_repository_factory_selects_postgres_when_configured(monkeypatch):
@@ -194,7 +254,7 @@ def test_postgres_pool_uses_configured_bounds_tls_and_app_credentials(monkeypatc
         def close(self):
             observed["closed"] = True
 
-    monkeypatch.setattr(settings, "azure_auth_mode", "secrets")
+    monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "azure_postgres_host", "postgres.example")
     monkeypatch.setattr(settings, "azure_postgres_user", "application-user")
     monkeypatch.setattr(settings, "azure_postgres_password", "unit-test-placeholder")
@@ -349,7 +409,7 @@ def test_foundry_secret_mode_uses_openai_v1_endpoint_without_logging_key(monkeyp
         def __init__(self, **kwargs):
             observed.update(kwargs)
 
-    monkeypatch.setattr(settings, "azure_auth_mode", "secrets")
+    monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "azure_foundry_endpoint", "https://foundry.example/api/projects/project-1")
     monkeypatch.setattr(settings, "azure_foundry_api_key", "test-only-key")
     monkeypatch.setattr(azure_openai_model_gateway, "OpenAI", FakeOpenAI)
@@ -365,6 +425,38 @@ def test_foundry_secret_mode_uses_openai_v1_endpoint_without_logging_key(monkeyp
     assert observed["max_retries"] == settings.azure_foundry_max_retries
 
 
+def test_foundry_production_api_key_is_retrieved_from_key_vault(monkeypatch):
+    observed = {}
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            observed.update(kwargs)
+
+        def close(self):
+            pass
+
+    def fake_get_secret(name):
+        observed["secret_name"] = name
+        return "key-vault-api-key"
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "azure_managed_identity_client_id", "uami-client-id")
+    monkeypatch.setattr(settings, "azure_foundry_endpoint", "https://foundry.example/api/projects/project-1")
+    monkeypatch.setattr(settings, "azure_foundry_api_key", None)
+    monkeypatch.setattr(settings, "azure_foundry_api_key_secret_name", "foundry-key")
+    monkeypatch.setattr(azure_openai_model_gateway, "get_key_vault_secret", fake_get_secret)
+    monkeypatch.setattr(azure_openai_model_gateway, "OpenAI", FakeOpenAI)
+    azure_openai_model_gateway._get_openai_client.cache_clear()
+    try:
+        azure_openai_model_gateway._get_openai_client()
+    finally:
+        azure_openai_model_gateway._get_openai_client.cache_clear()
+
+    assert observed["secret_name"] == "foundry-key"
+    assert observed["api_key"] == "key-vault-api-key"
+    assert observed["base_url"] == "https://foundry.example/openai/v1/"
+
+
 def test_blob_sas_clients_use_distinct_container_tokens(monkeypatch):
     observed = []
 
@@ -375,6 +467,7 @@ def test_blob_sas_clients_use_distinct_container_tokens(monkeypatch):
         def close(self):
             pass
 
+    monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "azure_storage_auth_mode", "sas")
     monkeypatch.setattr(settings, "azure_storage_account_url", "https://storage.example/")
     monkeypatch.setattr(settings, "azure_storage_reports_sas", "?sv=report-test")
@@ -394,6 +487,33 @@ def test_blob_sas_clients_use_distinct_container_tokens(monkeypatch):
         and client["read_timeout"] == settings.azure_storage_timeout_seconds
         for client in observed
     )
+
+
+def test_production_blob_client_uses_managed_identity(monkeypatch):
+    observed = {}
+    credential = object()
+
+    class FakeBlobService:
+        def __init__(self, **kwargs):
+            observed.update(kwargs)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "azure_managed_identity_client_id", "uami-client-id")
+    monkeypatch.setattr(settings, "azure_storage_auth_mode", "managed_identity")
+    monkeypatch.setattr(settings, "azure_storage_account_url", "https://storage.example/")
+    monkeypatch.setattr(blob_storage, "get_azure_credential", lambda: credential)
+    monkeypatch.setattr(blob_storage, "BlobServiceClient", FakeBlobService)
+    blob_storage.close_blob_client()
+    try:
+        blob_storage._get_blob_service(settings.azure_storage_container_reports)
+    finally:
+        blob_storage.close_blob_client()
+
+    assert observed["credential"] is credential
+    assert observed["account_url"] == "https://storage.example/"
 
 
 def test_search_schema_inspection_is_read_only_and_checks_vector_dimensions(monkeypatch):

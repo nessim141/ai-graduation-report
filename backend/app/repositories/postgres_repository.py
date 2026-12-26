@@ -9,14 +9,13 @@ from azure.core.exceptions import AzureError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from app.core.azure_identity import get_azure_credential
+from app.core.azure_identity import get_key_vault_secret
 from app.core.config import settings
 from app.core.telemetry import integration_span
 from app.services.azure_errors import AzureIntegrationError
 from app.repositories.sqlite_repository import SQLiteRepository
 
 logger = logging.getLogger(__name__)
-POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 _pool_lock = RLock()
 _postgres_pool: ConnectionPool | None = None
 _postgres_pool_token_expires_at: int | None = None
@@ -31,14 +30,14 @@ def _connection_credentials(*, migration: bool = False) -> tuple[str, str, int |
             None,
         )
     settings.validate_postgres_auth_configuration()
-    if settings.azure_auth_mode == "secrets":
+    if settings.app_env == "development":
         return (
             settings.azure_postgres_user or "",
             settings.azure_postgres_password or "",
             None,
         )
-    token = get_azure_credential().get_token(POSTGRES_SCOPE)
-    return settings.azure_postgres_user or "", token.token, getattr(token, "expires_on", None)
+    password = get_key_vault_secret(settings.azure_postgres_password_secret_name)
+    return settings.azure_postgres_user or "", password, None
 
 
 def _connect_kwargs(

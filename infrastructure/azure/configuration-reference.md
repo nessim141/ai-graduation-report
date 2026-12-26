@@ -5,6 +5,10 @@ Application settings are loaded by FastAPI from environment variables and the ig
 | Variable | Purpose | Secret? |
 |---|---|---|
 | `APP_ENV`, `APP_NAME`, `DEBUG` | Application behavior and logs | No |
+| `AZURE_MANAGED_IDENTITY_CLIENT_ID` | Required production user-assigned managed identity client ID | No |
+| `AZURE_KEY_VAULT_URL`, `AZURE_POSTGRES_PASSWORD_SECRET_NAME`, `AZURE_FOUNDRY_API_KEY_SECRET_NAME` | Production Key Vault endpoint and secret names | No |
+| `AZURE_SEARCH_AUTH_MODE`, `AZURE_STORAGE_AUTH_MODE` | Select `azure_cli`/`sas` in development or `managed_identity` in production | No |
+| `AZURE_FOUNDRY_API_KEY`, `POSTGRES_PASSWORD`, `AZURE_STORAGE_*_SAS` | Development-only service credentials; production must not set them | Yes |
 | `DATABASE_URL`, `DATABASE_PATH` | Local SQLite persistence | No |
 | `AI_ANALYSIS_PROVIDER` | `foundry_agent` for the Foundry Agent Service; `rule_based` only for local offline development | No |
 | `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_AGENT_NAME` | Foundry project endpoint and existing agent name | No |

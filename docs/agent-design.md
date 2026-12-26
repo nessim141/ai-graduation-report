@@ -24,7 +24,7 @@ The target presentation always contains exactly one slide and lasts exactly 1,20
 
 ## Identity and data handling
 
-Use Entra ID credentials through `DefaultAzureCredential` locally and managed identity when hosted. Keep credentials server-side and grant least-privilege access to Foundry, Search and Blob Storage. Do not log full report text or credentials. Verify the selected model/service region and data-handling requirements before sending report content to Azure services.
+Use Azure CLI credentials for Azure AI Search during development and the configured user-assigned managed identity in production. Foundry and PostgreSQL use development `.env` credentials locally and Key Vault secrets in production. Keep credentials server-side and grant least-privilege access to each service. Do not log full report text or credentials. Verify the selected model/service region and data-handling requirements before sending report content to Azure services.
 
 ## Implementation status
 
