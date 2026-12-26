@@ -1,6 +1,6 @@
 import { AfterViewInit, Component, inject } from '@angular/core';
 import { CommonModule, NgFor, NgIf } from '@angular/common';
-import { HttpHeaders } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import type { PublicClientApplication } from '@azure/msal-browser';
 import { ApiService } from './core/services/api.service';
@@ -57,6 +57,7 @@ export class AppComponent implements AfterViewInit {
     'exclude',
   ];
   status = 'Create a project and upload a PDF or DOCX report';
+  actionPending = false;
   projectTitle = '';
   projectId = '';
   documentId = '';
@@ -200,91 +201,140 @@ export class AppComponent implements AfterViewInit {
   upload(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (file) void this.createProjectAndUpload(file);
+    if (file && this.beginAction()) void this.createProjectAndUpload(file);
   }
 
   private async createProjectAndUpload(file: File): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers) return;
-    this.status = 'Creating project...';
-    const title = this.projectTitle.trim() || file.name.replace(/\.[^.]+$/, '');
-    this.api.createProject(title, headers).subscribe({
-      next: (project) => {
-        this.projectId = project.project_id;
-        this.status = 'Uploading and extracting the report...';
-        this.api.uploadDocument(file, project.project_id, headers).subscribe({
-          next: (document) => {
-            this.documentId = document.document_id;
-            this.projectId = document.project_id;
-            this.step = 'upload';
-            this.status = `Uploaded ${document.filename}. Analyze it to review its chapters.`;
-          },
-          error: () => this.status = 'Upload failed. Check that the backend is running and the report is a valid PDF or DOCX.',
-        });
-      },
-      error: () => this.status = 'Project creation failed. Check that the backend is running.',
-    });
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers) {
+        this.finishAction();
+        return;
+      }
+      this.status = 'Creating project...';
+      const title = this.projectTitle.trim() || file.name.replace(/\.[^.]+$/, '');
+      this.api.createProject(title, headers).subscribe({
+        next: (project) => {
+          this.projectId = project.project_id;
+          this.status = 'Uploading and extracting the report...';
+          this.api.uploadDocument(file, project.project_id, headers).subscribe({
+            next: (document) => {
+              this.documentId = document.document_id;
+              this.projectId = document.project_id;
+              this.step = 'upload';
+              this.status = `Uploaded ${document.filename}. Analyze it to review its chapters.`;
+              this.finishAction();
+            },
+            error: (error) => {
+              this.status = this.requestFailureMessage(error, 'Upload failed. Check that the backend is running and the report is a valid PDF or DOCX.');
+              this.finishAction();
+            },
+          });
+        },
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'Project creation failed. Check that the backend is running.');
+          this.finishAction();
+        },
+      });
+    } catch {
+      this.status = 'Could not authenticate or start the upload.';
+      this.finishAction();
+    }
   }
 
   analyzeReport(): void {
-    if (!this.documentId) return;
+    if (!this.documentId || !this.beginAction()) return;
     void this.startAnalysis();
   }
 
   private async startAnalysis(): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers) return;
-    this.status = 'Extracting report sections and preparing initial recommendations...';
-    this.api.analyzeDocument(this.documentId, headers).subscribe({
-      next: (analysis) => {
-        this.analysis = analysis;
-        this.api.createPresentation(this.documentId, headers).subscribe({
-          next: (draft) => {
-            this.presentationId = draft.presentation_id;
-            this.api.prioritize(draft.presentation_id, headers).subscribe({
-              next: (result) => {
-                this.sections = result.sections;
-                this.originalSections = structuredClone(result.sections);
-                this.step = 'prioritization';
-                this.status = `${analysis.section_count} report sections extracted. Review and approve their priorities.`;
-              },
-              error: () => this.status = 'Section prioritization failed.',
-            });
-          },
-          error: () => this.status = 'Could not create a presentation draft.',
-        });
-      },
-      error: () => this.status = 'Report analysis failed.',
-    });
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers) {
+        this.finishAction();
+        return;
+      }
+      this.status = 'Extracting report sections and preparing initial recommendations...';
+      this.api.analyzeDocument(this.documentId, headers).subscribe({
+        next: (analysis) => {
+          this.analysis = analysis;
+          this.api.createPresentation(this.documentId, headers).subscribe({
+            next: (draft) => {
+              this.presentationId = draft.presentation_id;
+              this.api.prioritize(draft.presentation_id, headers).subscribe({
+                next: (result) => {
+                  this.sections = result.sections;
+                  this.originalSections = structuredClone(result.sections);
+                  this.step = 'prioritization';
+                  this.status = `${analysis.section_count} report sections extracted. Review and approve their priorities.`;
+                  this.finishAction();
+                },
+                error: (error) => {
+                  this.status = this.requestFailureMessage(error, 'Section prioritization failed.');
+                  this.finishAction();
+                },
+              });
+            },
+            error: (error) => {
+              this.status = this.requestFailureMessage(error, 'Could not create a presentation draft.');
+              this.finishAction();
+            },
+          });
+        },
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'Report analysis failed.');
+          this.finishAction();
+        },
+      });
+    } catch {
+      this.status = 'Could not authenticate or start report analysis.';
+      this.finishAction();
+    }
   }
 
   approvePrioritization(): void {
+    if (!this.beginAction()) return;
     void this.savePrioritization();
   }
 
   private async savePrioritization(): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers || !this.presentationId) return;
-    const changes = this.collectSectionChanges();
-    const save = changes.length
-      ? this.api.updatePriorities(this.presentationId, changes, headers)
-      : this.api.prioritize(this.presentationId, headers);
-    this.status = 'Saving your section decisions and creating the slide plan...';
-    save.subscribe({
-      next: (saved) => {
-        this.sections = saved.sections;
-        this.api.approvePriorities(this.presentationId, headers).subscribe({
-          next: (result) => {
-            this.plan = result.plan;
-            this.planApproved = false;
-            this.step = 'plan';
-            this.status = 'Review the single-slide plan and confirm its 20-minute timing.';
-          },
-          error: () => this.status = 'Could not approve prioritization or create the plan.',
-        });
-      },
-      error: () => this.status = 'Could not save your section decisions.',
-    });
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers || !this.presentationId) {
+        this.finishAction();
+        return;
+      }
+      const changes = this.collectSectionChanges();
+      const save = changes.length
+        ? this.api.updatePriorities(this.presentationId, changes, headers)
+        : this.api.prioritize(this.presentationId, headers);
+      this.status = 'Saving your section decisions and creating the slide plan...';
+      save.subscribe({
+        next: (saved) => {
+          this.sections = saved.sections;
+          this.api.approvePriorities(this.presentationId, headers).subscribe({
+            next: (result) => {
+              this.plan = result.plan;
+              this.planApproved = false;
+              this.step = 'plan';
+              this.status = 'Review the single-slide plan and confirm its 20-minute timing.';
+              this.finishAction();
+            },
+            error: (error) => {
+              this.status = this.requestFailureMessage(error, 'Could not approve prioritization or create the plan.');
+              this.finishAction();
+            },
+          });
+        },
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'Could not save your section decisions.');
+          this.finishAction();
+        },
+      });
+    } catch {
+      this.status = 'Could not authenticate or save prioritization.';
+      this.finishAction();
+    }
   }
 
   private collectSectionChanges(): SectionUpdate[] {
@@ -307,21 +357,34 @@ export class AppComponent implements AfterViewInit {
       this.status = `Plan must have 1 slide and total exactly 1,200 seconds; currently ${this.durationTotal} seconds.`;
       return;
     }
+    if (!this.beginAction()) return;
     void this.persistPlan();
   }
 
   private async persistPlan(): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers || !this.plan) return;
-    this.status = 'Saving and validating the slide plan...';
-    this.api.updatePlan(this.presentationId, this.plan, headers).subscribe({
-      next: (plan) => {
-        this.plan = plan;
-        this.planApproved = false;
-        this.status = 'Plan saved. Approve it when you are ready.';
-      },
-      error: () => this.status = 'Plan validation failed. Check slide count, durations, and section references.',
-    });
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers || !this.plan) {
+        this.finishAction();
+        return;
+      }
+      this.status = 'Saving and validating the slide plan...';
+      this.api.updatePlan(this.presentationId, this.plan, headers).subscribe({
+        next: (plan) => {
+          this.plan = plan;
+          this.planApproved = false;
+          this.status = 'Plan saved. Approve it when you are ready.';
+          this.finishAction();
+        },
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'Plan validation failed. Check slide count, durations, and section references.');
+          this.finishAction();
+        },
+      });
+    } catch {
+      this.status = 'Could not authenticate or save the slide plan.';
+      this.finishAction();
+    }
   }
 
   approvePlan(): void {
@@ -329,22 +392,38 @@ export class AppComponent implements AfterViewInit {
       this.status = 'The plan must contain 1 slide totaling exactly 1,200 seconds.';
       return;
     }
+    if (!this.beginAction()) return;
     void this.confirmPlan();
   }
 
   private async confirmPlan(): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers) return;
-    this.api.updatePlan(this.presentationId, this.plan!, headers).subscribe({
-      next: () => this.api.approvePlan(this.presentationId, headers).subscribe({
-        next: () => {
-          this.planApproved = true;
-          this.status = 'The single-slide plan is approved. You can export the editable PowerPoint.';
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers) {
+        this.finishAction();
+        return;
+      }
+      this.api.updatePlan(this.presentationId, this.plan!, headers).subscribe({
+        next: () => this.api.approvePlan(this.presentationId, headers).subscribe({
+          next: () => {
+            this.planApproved = true;
+            this.status = 'The single-slide plan is approved. You can export the editable PowerPoint.';
+            this.finishAction();
+          },
+          error: (error) => {
+            this.status = this.requestFailureMessage(error, 'Plan approval failed.');
+            this.finishAction();
+          },
+        }),
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'Plan validation failed. The plan was not approved.');
+          this.finishAction();
         },
-        error: () => this.status = 'Plan approval failed.',
-      }),
-      error: () => this.status = 'Plan validation failed. The plan was not approved.',
-    });
+      });
+    } catch {
+      this.status = 'Could not authenticate or approve the slide plan.';
+      this.finishAction();
+    }
   }
 
   download(): void {
@@ -352,28 +431,64 @@ export class AppComponent implements AfterViewInit {
       this.status = 'Approve the slide plan before exporting.';
       return;
     }
+    if (!this.beginAction()) return;
     void this.exportPresentation();
   }
 
   private async exportPresentation(): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers) return;
-    this.status = 'Rendering the editable PowerPoint...';
-    this.api.exportPresentation(this.presentationId, headers).subscribe({
-      next: () => this.api.downloadPresentation(this.presentationId, headers).subscribe({
-        next: (blob) => {
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = 'graduation-presentation.pptx';
-          link.click();
-          URL.revokeObjectURL(url);
-          this.status = 'PowerPoint downloaded.';
+    try {
+      const headers = await this.authenticatedHeaders();
+      if (!headers) {
+        this.finishAction();
+        return;
+      }
+      this.status = 'Rendering the editable PowerPoint...';
+      this.api.exportPresentation(this.presentationId, headers).subscribe({
+        next: () => this.api.downloadPresentation(this.presentationId, headers).subscribe({
+          next: (blob) => {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'graduation-presentation.pptx';
+            link.click();
+            URL.revokeObjectURL(url);
+            this.status = 'PowerPoint downloaded.';
+            this.finishAction();
+          },
+          error: (error) => {
+            this.status = this.requestFailureMessage(error, 'PowerPoint download failed.');
+            this.finishAction();
+          },
+        }),
+        error: (error) => {
+          this.status = this.requestFailureMessage(error, 'PowerPoint export failed.');
+          this.finishAction();
         },
-        error: () => this.status = 'PowerPoint download failed.',
-      }),
-      error: () => this.status = 'PowerPoint export failed.',
-    });
+      });
+    } catch {
+      this.status = 'Could not authenticate or export the presentation.';
+      this.finishAction();
+    }
+  }
+
+  private beginAction(): boolean {
+    if (this.actionPending) return false;
+    this.actionPending = true;
+    return true;
+  }
+
+  private finishAction(): void {
+    this.actionPending = false;
+  }
+
+  private requestFailureMessage(error: unknown, fallback: string): string {
+    if (error instanceof HttpErrorResponse && error.status === 429) {
+      const retryAfter = error.headers.get('Retry-After');
+      return retryAfter
+        ? `Request limit reached. Try again in ${retryAfter} seconds.`
+        : 'Request limit reached. Please try again shortly.';
+    }
+    return fallback;
   }
 
   sectionLabel(section: ReportSection): string {

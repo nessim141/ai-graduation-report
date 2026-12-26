@@ -24,8 +24,8 @@
       <label for="projectTitle">Project title</label>
       <input id="projectTitle" type="text" [(ngModel)]="projectTitle" placeholder="e.g. Smart Irrigation Platform">
       <label for="report">Graduation report (PDF or DOCX)</label>
-      <input id="report" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" (change)="upload($event)">
-      <button type="button" *ngIf="documentId && !analysis" (click)="analyzeReport()">Analyze report</button>
+      <input id="report" type="file" [disabled]="actionPending" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" (change)="upload($event)">
+      <button type="button" *ngIf="documentId && !analysis" [disabled]="actionPending" (click)="analyzeReport()">Analyze report</button>
     </section>
 
     <section class="analysis-summary" *ngIf="analysis">
@@ -39,7 +39,7 @@
           <h2>Content prioritization</h2>
           <p>Adjust what matters. Your choices are retained when recommendations are refreshed.</p>
         </div>
-        <button type="button" (click)="approvePrioritization()">Approve priorities &amp; create plan</button>
+        <button type="button" [disabled]="actionPending" (click)="approvePrioritization()">Approve priorities &amp; create plan</button>
       </div>
 
       <article class="section-card" *ngFor="let section of sections" [style.marginLeft.px]="sectionIndent(section)">
@@ -117,9 +117,9 @@
       </article>
 
       <div class="actions">
-        <button type="button" (click)="savePlan()">Save and validate plan</button>
-        <button type="button" [disabled]="!durationValid" (click)="approvePlan()">Approve plan</button>
-        <button type="button" class="secondary" [disabled]="!planApproved" (click)="download()">Export PowerPoint</button>
+        <button type="button" [disabled]="actionPending" (click)="savePlan()">Save and validate plan</button>
+        <button type="button" [disabled]="actionPending || !durationValid" (click)="approvePlan()">Approve plan</button>
+        <button type="button" class="secondary" [disabled]="actionPending || !planApproved" (click)="download()">Export PowerPoint</button>
       </div>
     </section>
   </section>

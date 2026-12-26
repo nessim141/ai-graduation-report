@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     app_env: Literal["development", "production"] = "development"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
+    rate_limit_requests: int = Field(default=120, gt=0)
+    rate_limit_window_seconds: int = Field(default=60, gt=0)
     debug: bool = Field(
         default=True,
         validation_alias=AliasChoices("APP_DEBUG", "DEBUG"),

@@ -5,6 +5,7 @@ Application settings are loaded by FastAPI from environment variables and the ig
 | Variable | Purpose | Secret? |
 |---|---|---|
 | `APP_ENV`, `APP_NAME`, `DEBUG` | Application behavior and logs | No |
+| `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS` | Per-client-IP `/api/*` request budget; defaults to 120 requests per 60 seconds | No |
 | `AZURE_MANAGED_IDENTITY_CLIENT_ID` | Required production user-assigned managed identity client ID | No |
 | `AZURE_KEY_VAULT_URL`, `AZURE_POSTGRES_PASSWORD_SECRET_NAME`, `AZURE_FOUNDRY_API_KEY_SECRET_NAME` | Production Key Vault endpoint and secret names | No |
 | `AZURE_SEARCH_AUTH_MODE`, `AZURE_STORAGE_AUTH_MODE` | Select `azure_cli`/`sas` in development or `managed_identity` in production | No |

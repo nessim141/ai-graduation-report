@@ -11,6 +11,7 @@ from app.core.azure_identity import close_azure_identity_clients, get_azure_cred
 from app.core.config import settings
 from app.core.structured_logging import configure_structured_logging
 from app.core.auth import Principal, require_principal
+from app.core.rate_limit import RequestRateLimitMiddleware
 from app.services.azure_health import check_azure_services
 from app.services.azure_errors import AzureIntegrationError
 from app.services.azure_openai_model_gateway import ModelGatewayError
@@ -50,6 +51,12 @@ app = FastAPI(
     title="AI Graduation Presentation Generator",
     version="0.2.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    RequestRateLimitMiddleware,
+    requests_per_window=settings.rate_limit_requests,
+    window_seconds=settings.rate_limit_window_seconds,
 )
 
 app.add_middleware(
