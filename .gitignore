@@ -29,3 +29,6 @@ dist/
 coverage/
 *.log
 frontend/graduation-ui/src/assets/runtime-config.js
+.env
+.env.*
+!.env.example

@@ -40,8 +40,19 @@ def generate_pptx(presentation: Presentation, output_path: Path) -> Path:
             )
             diagram.text = "Diagram"
 
-        if slide_data.speaker_notes:
-            slide.notes_slide.notes_text_frame.text = slide_data.speaker_notes
+        note_parts = [slide_data.speaker_notes] if slide_data.speaker_notes else []
+        if slide_data.sources:
+            citations = []
+            for source in slide_data.sources:
+                location = f"page {source.page}" if source.page is not None else "report"
+                if source.section:
+                    location = f"{location}, {source.section}"
+                if source.chunk_id:
+                    location = f"{location} [{source.chunk_id}]"
+                citations.append(location)
+            note_parts.append("Sources: " + "; ".join(dict.fromkeys(citations)))
+        if note_parts:
+            slide.notes_slide.notes_text_frame.text = "\n\n".join(note_parts)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ppt.save(output_path)

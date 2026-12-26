@@ -1,7 +1,7 @@
 <main class="shell">
   <section class="hero">
     <p class="eyebrow">AI Graduation Presentation Generator</p>
-    <h1>Turn a report into a defense-ready presentation.</h1>
+    <h1>Build a defense plan grounded in your report.</h1>
     <p class="subtitle">{{ status }}</p>
   </section>
 
@@ -13,24 +13,114 @@
       <button type="button" class="google-unconfigured" *ngIf="!signedIn && !googleEnabled" (click)="signInGoogle()">Sign in with Google</button>
       <button type="button" class="secondary" *ngIf="signedIn" (click)="signOut()">Sign out</button>
     </div>
-    <div class="upload-card">
-      <label for="report">Upload graduation report</label>
+
+    <nav class="step-nav" aria-label="Presentation workflow">
+      <span [class.active]="step === 'upload'">1. Report</span>
+      <span [class.active]="step === 'prioritization'">2. Prioritize</span>
+      <span [class.active]="step === 'plan'">3. Plan</span>
+    </nav>
+
+    <section class="upload-card" *ngIf="!documentId || step === 'upload'">
+      <label for="projectTitle">Project title</label>
+      <input id="projectTitle" type="text" [(ngModel)]="projectTitle" placeholder="e.g. Smart Irrigation Platform">
+      <label for="report">Graduation report (PDF or DOCX)</label>
       <input id="report" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" (change)="upload($event)">
-    </div>
+      <button type="button" *ngIf="documentId && !analysis" (click)="analyzeReport()">Analyze report</button>
+    </section>
 
-    <div class="actions">
-      <button type="button" (click)="generate()">Create 20 slides</button>
-      <button type="button" class="secondary" [disabled]="!presentation" (click)="download()">Export PowerPoint</button>
-    </div>
+    <section class="analysis-summary" *ngIf="analysis">
+      <p><strong>{{ analysis.project_title }}</strong> · {{ analysis.project_domain }}</p>
+      <small>{{ analysis.section_count }} sections extracted. Scores are initial rule-based recommendations; review before proceeding.</small>
+    </section>
 
-    <div class="slides" *ngIf="presentation">
-      <article class="slide-card" *ngFor="let slide of presentation.slides">
-        <span>{{ slide.slide_number }}</span>
-        <h2>{{ slide.title }}</h2>
-        <ul>
-          <li *ngFor="let point of slide.key_points">{{ point }}</li>
-        </ul>
+    <section class="prioritization" *ngIf="step === 'prioritization'">
+      <div class="section-heading">
+        <div>
+          <h2>Content prioritization</h2>
+          <p>Adjust what matters. Your choices are retained when recommendations are refreshed.</p>
+        </div>
+        <button type="button" (click)="approvePrioritization()">Approve priorities &amp; create plan</button>
+      </div>
+
+      <article class="section-card" *ngFor="let section of sections" [style.marginLeft.px]="sectionIndent(section)">
+        <div class="section-title">
+          <div>
+            <h3>{{ sectionLabel(section) }}</h3>
+            <span class="score">{{ section.priority }} · {{ section.importance_score }}/5</span>
+          </div>
+          <label class="mandatory">
+            <input type="checkbox" [(ngModel)]="section.mandatory">
+            Mandatory
+          </label>
+        </div>
+        <p>{{ section.summary }}</p>
+        <p class="explanation">{{ section.score_explanation }}</p>
+        <p class="source" *ngIf="section.page_start">
+          Source pages: {{ section.page_start }}<span *ngIf="section.page_end && section.page_end !== section.page_start">–{{ section.page_end }}</span>
+        </p>
+        <div class="section-controls">
+          <label>
+            Priority
+            <select [(ngModel)]="section.priority">
+              <option *ngFor="let priority of priorities" [ngValue]="priority">{{ priority | titlecase }}</option>
+            </select>
+          </label>
+          <label>
+            Treatment
+            <select [(ngModel)]="section.treatment">
+              <option *ngFor="let treatment of treatments" [ngValue]="treatment">{{ treatmentLabel(treatment) | titlecase }}</option>
+            </select>
+          </label>
+          <label class="instructions">
+            Instructions for the AI
+            <input type="text" [(ngModel)]="section.user_instructions" placeholder="Optional guidance for this section">
+          </label>
+        </div>
       </article>
-    </div>
+    </section>
+
+    <section class="planner" *ngIf="step === 'plan' && plan">
+      <div class="section-heading">
+        <div>
+          <h2>Presentation planner</h2>
+          <p>Exactly {{ plan.total_slides }} slides · target 20 minutes</p>
+        </div>
+        <div class="duration" [class.invalid]="!durationValid">
+          {{ durationTotal }} / {{ plan.target_duration_seconds }} sec
+        </div>
+      </div>
+      <p class="validation-message" *ngIf="!durationValid">
+        Slide timings must total exactly 1,200 seconds before approval.
+      </p>
+
+      <article class="plan-card" *ngFor="let slide of plan.slides">
+        <div class="plan-number">{{ slide.slide_number }}</div>
+        <div class="plan-fields">
+          <label>
+            Slide title
+            <input type="text" [(ngModel)]="slide.title">
+          </label>
+          <label>
+            Objective
+            <input type="text" [(ngModel)]="slide.objective">
+          </label>
+          <label>
+            Visual
+            <input type="text" [(ngModel)]="slide.visual_type">
+          </label>
+          <label class="seconds">
+            Seconds
+            <input type="number" min="1" [(ngModel)]="slide.duration_seconds">
+          </label>
+          <small>Sources: {{ slide.source_section_ids.length ? slide.source_section_ids.join(', ') : 'General project context' }}</small>
+        </div>
+      </article>
+
+      <div class="actions">
+        <button type="button" (click)="savePlan()">Save and validate plan</button>
+        <button type="button" [disabled]="!durationValid" (click)="approvePlan()">Approve plan</button>
+        <button type="button" class="secondary" [disabled]="!planApproved" (click)="download()">Export PowerPoint</button>
+      </div>
+    </section>
   </section>
 </main>

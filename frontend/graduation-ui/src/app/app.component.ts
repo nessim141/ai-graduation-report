@@ -1,9 +1,18 @@
 import { AfterViewInit, Component, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { CommonModule } from '@angular/common';
+import { CommonModule, NgFor, NgIf } from '@angular/common';
 import { HttpHeaders } from '@angular/common/http';
-import { PublicClientApplication } from '@azure/msal-browser';
+import { FormsModule } from '@angular/forms';
+import type { PublicClientApplication } from '@azure/msal-browser';
+import { ApiService } from './core/services/api.service';
 import { environment } from '../environments/environment';
+import {
+  ContentTreatment,
+  PresentationPlan,
+  ReportAnalysis,
+  ReportSection,
+  SectionPriority,
+  SectionUpdate,
+} from './shared/models/workflow.models';
 
 interface GoogleCredentialResponse {
   credential: string;
@@ -31,26 +40,33 @@ declare global {
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, NgFor, NgIf, FormsModule],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
 })
 export class AppComponent implements AfterViewInit {
-  private http = inject(HttpClient);
-  private msal = environment.msalClientId
-    ? new PublicClientApplication({
-        auth: {
-          clientId: environment.msalClientId,
-          authority: `https://login.microsoftonline.com/${environment.tenantId}`,
-          redirectUri: window.location.origin,
-        },
-        cache: { cacheLocation: 'localStorage' },
-      })
-    : null;
+  private readonly api = inject(ApiService);
+  private msal: PublicClientApplication | null = null;
+  private msalInitialization: Promise<PublicClientApplication | null> | null = null;
 
-  status = 'Choose a PDF or DOCX report';
-  presentation: any = null;
+  readonly priorities: SectionPriority[] = ['critical', 'high', 'medium', 'low'];
+  readonly treatments: ContentTreatment[] = [
+    'dedicated_slide',
+    'supporting_content',
+    'condense',
+    'exclude',
+  ];
+  status = 'Create a project and upload a PDF or DOCX report';
+  projectTitle = '';
+  projectId = '';
   documentId = '';
+  presentationId = '';
+  analysis: ReportAnalysis | null = null;
+  sections: ReportSection[] = [];
+  private originalSections: ReportSection[] = [];
+  plan: PresentationPlan | null = null;
+  planApproved = false;
+  step: 'upload' | 'prioritization' | 'plan' = 'upload';
   signedIn = false;
   userName = '';
   readonly googleEnabled = Boolean(environment.googleClientId);
@@ -58,24 +74,52 @@ export class AppComponent implements AfterViewInit {
   private authProvider: 'google' | 'microsoft' | null = null;
 
   constructor() {
-    this.initializeAuth();
+    void this.initializeAuth();
   }
 
   ngAfterViewInit(): void {
     if (this.googleEnabled) void this.initializeGoogleSignIn();
   }
 
+  get durationTotal(): number {
+    return this.plan?.slides.reduce((total, slide) => total + Number(slide.duration_seconds || 0), 0) ?? 0;
+  }
+
+  get durationValid(): boolean {
+    return this.plan?.slides.length === 1 && this.durationTotal === 1200;
+  }
+
   private async initializeAuth(): Promise<void> {
-    if (!this.msal) return;
-    await this.msal.initialize();
-    await this.msal.handleRedirectPromise();
-    const account = this.msal.getAllAccounts()[0];
-    if (account) {
-      this.signedIn = true;
-      this.userName = account.username;
-      this.authProvider = 'microsoft';
-      this.status = `Signed in as ${account.username}`;
+    await this.getMsal();
+  }
+
+  private async getMsal(): Promise<PublicClientApplication | null> {
+    if (!environment.msalClientId) return null;
+    if (!this.msalInitialization) {
+      this.msalInitialization = (async () => {
+        const { PublicClientApplication } = await import('@azure/msal-browser');
+        const instance = new PublicClientApplication({
+          auth: {
+            clientId: environment.msalClientId,
+            authority: `https://login.microsoftonline.com/${environment.tenantId}`,
+            redirectUri: window.location.origin,
+          },
+          cache: { cacheLocation: 'localStorage' },
+        });
+        await instance.initialize();
+        await instance.handleRedirectPromise();
+        this.msal = instance;
+        const account = instance.getAllAccounts()[0];
+        if (account) {
+          this.signedIn = true;
+          this.userName = account.username;
+          this.authProvider = 'microsoft';
+          this.status = `Signed in as ${account.username}`;
+        }
+        return instance;
+      })();
     }
+    return this.msalInitialization;
   }
 
   private async initializeGoogleSignIn(): Promise<void> {
@@ -83,7 +127,6 @@ export class AppComponent implements AfterViewInit {
       const google = await this.loadGoogleIdentityServices();
       const button = document.getElementById('googleSignInButton');
       if (!button) return;
-
       google.accounts.id.initialize({
         client_id: environment.googleClientId,
         callback: (response) => {
@@ -107,7 +150,6 @@ export class AppComponent implements AfterViewInit {
 
   private loadGoogleIdentityServices(): Promise<GoogleIdentityServices> {
     if (window.google) return Promise.resolve(window.google);
-
     return new Promise((resolve, reject) => {
       const script = document.querySelector<HTMLScriptElement>(
         'script[src="https://accounts.google.com/gsi/client"]',
@@ -116,7 +158,6 @@ export class AppComponent implements AfterViewInit {
         reject(new Error('Google Identity Services script is missing'));
         return;
       }
-
       const onLoad = () => {
         if (window.google) resolve(window.google);
         else reject(new Error('Google Identity Services did not initialize'));
@@ -128,18 +169,17 @@ export class AppComponent implements AfterViewInit {
   }
 
   async signIn(): Promise<void> {
-    if (!this.msal) {
+    const msal = await this.getMsal();
+    if (!msal) {
       this.status = 'Configure Microsoft Entra ID before Azure deployment';
       return;
     }
-    await this.msal.loginRedirect({
-      scopes: [environment.apiScope],
-    });
+    await msal.loginRedirect({ scopes: [environment.apiScope] });
   }
 
   signInGoogle(): void {
     if (!this.googleEnabled) {
-      this.status = 'Add your Google OAuth Web client ID to environment.ts to enable Google sign-in';
+      this.status = 'Add your Google OAuth Web client ID to environment settings to enable Google sign-in';
     }
   }
 
@@ -153,103 +193,221 @@ export class AppComponent implements AfterViewInit {
       this.status = 'Signed out';
       return;
     }
-    if (this.msal) await this.msal.logoutRedirect();
-  }
-
-  private async authenticatedHeaders(): Promise<HttpHeaders | null> {
-    if (this.googleToken) {
-      return new HttpHeaders({ Authorization: `Bearer ${this.googleToken}` });
-    }
-    if (!this.msal) return new HttpHeaders();
-    if (!this.signedIn) {
-      this.status = 'Sign in before using the application';
-      return null;
-    }
-    const account = this.msal.getAllAccounts()[0];
-    if (!account) {
-      this.status = 'Sign in before using the application';
-      return null;
-    }
-    const result = await this.msal.acquireTokenSilent({
-      account,
-      scopes: [environment.apiScope],
-    });
-    return new HttpHeaders({ Authorization: `Bearer ${result.accessToken}` });
+    const msal = await this.getMsal();
+    if (msal) await msal.logoutRedirect();
   }
 
   upload(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file) return;
-
-    void this.uploadFile(file);
+    if (file) void this.createProjectAndUpload(file);
   }
 
-  private async uploadFile(file: File): Promise<void> {
+  private async createProjectAndUpload(file: File): Promise<void> {
     const headers = await this.authenticatedHeaders();
     if (!headers) return;
-    const form = new FormData();
-    form.append('file', file);
-    this.status = 'Uploading and extracting...';
-    this.http.post<any>(`${environment.apiUrl}/api/documents/upload`, form, { headers }).subscribe({
-      next: (result) => {
-        this.documentId = result.document_id;
-        this.status = `Extracted ${result.page_count ?? 'unknown'} pages`;
+    this.status = 'Creating project...';
+    const title = this.projectTitle.trim() || file.name.replace(/\.[^.]+$/, '');
+    this.api.createProject(title, headers).subscribe({
+      next: (project) => {
+        this.projectId = project.project_id;
+        this.status = 'Uploading and extracting the report...';
+        this.api.uploadDocument(file, project.project_id, headers).subscribe({
+          next: (document) => {
+            this.documentId = document.document_id;
+            this.projectId = document.project_id;
+            this.step = 'upload';
+            this.status = `Uploaded ${document.filename}. Analyze it to review its chapters.`;
+          },
+          error: () => this.status = 'Upload failed. Check that the backend is running and the report is a valid PDF or DOCX.',
+        });
       },
-      error: () => this.status = 'Upload failed',
+      error: () => this.status = 'Project creation failed. Check that the backend is running.',
     });
   }
 
-  generate(): void {
-    if (!this.documentId) {
-      this.status = 'Upload a report first';
-      return;
-    }
-    void this.generatePresentation();
+  analyzeReport(): void {
+    if (!this.documentId) return;
+    void this.startAnalysis();
   }
 
-  private async generatePresentation(): Promise<void> {
+  private async startAnalysis(): Promise<void> {
     const headers = await this.authenticatedHeaders();
     if (!headers) return;
-    this.status = 'Creating presentation outline...';
-    this.http.post<any>(`${environment.apiUrl}/api/presentations?document_id=${this.documentId}`, {}, { headers }).subscribe({
-      next: (result) => {
-        this.presentation = result;
-        this.status = `Generated ${result.slides.length} slides`;
+    this.status = 'Extracting report sections and preparing initial recommendations...';
+    this.api.analyzeDocument(this.documentId, headers).subscribe({
+      next: (analysis) => {
+        this.analysis = analysis;
+        this.api.createPresentation(this.documentId, headers).subscribe({
+          next: (draft) => {
+            this.presentationId = draft.presentation_id;
+            this.api.prioritize(draft.presentation_id, headers).subscribe({
+              next: (result) => {
+                this.sections = result.sections;
+                this.originalSections = structuredClone(result.sections);
+                this.step = 'prioritization';
+                this.status = `${analysis.section_count} report sections extracted. Review and approve their priorities.`;
+              },
+              error: () => this.status = 'Section prioritization failed.',
+            });
+          },
+          error: () => this.status = 'Could not create a presentation draft.',
+        });
       },
-      error: () => this.status = 'Presentation generation failed',
+      error: () => this.status = 'Report analysis failed.',
+    });
+  }
+
+  approvePrioritization(): void {
+    void this.savePrioritization();
+  }
+
+  private async savePrioritization(): Promise<void> {
+    const headers = await this.authenticatedHeaders();
+    if (!headers || !this.presentationId) return;
+    const changes = this.collectSectionChanges();
+    const save = changes.length
+      ? this.api.updatePriorities(this.presentationId, changes, headers)
+      : this.api.prioritize(this.presentationId, headers);
+    this.status = 'Saving your section decisions and creating the slide plan...';
+    save.subscribe({
+      next: (saved) => {
+        this.sections = saved.sections;
+        this.api.approvePriorities(this.presentationId, headers).subscribe({
+          next: (result) => {
+            this.plan = result.plan;
+            this.planApproved = false;
+            this.step = 'plan';
+            this.status = 'Review the single-slide plan and confirm its 20-minute timing.';
+          },
+          error: () => this.status = 'Could not approve prioritization or create the plan.',
+        });
+      },
+      error: () => this.status = 'Could not save your section decisions.',
+    });
+  }
+
+  private collectSectionChanges(): SectionUpdate[] {
+    return this.sections.flatMap((section) => {
+      const original = this.originalSections.find((item) => item.section_id === section.section_id);
+      if (!original) return [];
+      const update: SectionUpdate = { section_id: section.section_id };
+      if (section.priority !== original.priority) update.priority = section.priority;
+      if (section.treatment !== original.treatment) update.treatment = section.treatment;
+      if (section.mandatory !== original.mandatory) update.mandatory = section.mandatory;
+      if ((section.user_instructions || null) !== (original.user_instructions || null)) {
+        update.user_instructions = section.user_instructions;
+      }
+      return Object.keys(update).length > 1 ? [update] : [];
+    });
+  }
+
+  savePlan(): void {
+    if (!this.plan || !this.durationValid) {
+      this.status = `Plan must have 1 slide and total exactly 1,200 seconds; currently ${this.durationTotal} seconds.`;
+      return;
+    }
+    void this.persistPlan();
+  }
+
+  private async persistPlan(): Promise<void> {
+    const headers = await this.authenticatedHeaders();
+    if (!headers || !this.plan) return;
+    this.status = 'Saving and validating the slide plan...';
+    this.api.updatePlan(this.presentationId, this.plan, headers).subscribe({
+      next: (plan) => {
+        this.plan = plan;
+        this.planApproved = false;
+        this.status = 'Plan saved. Approve it when you are ready.';
+      },
+      error: () => this.status = 'Plan validation failed. Check slide count, durations, and section references.',
+    });
+  }
+
+  approvePlan(): void {
+    if (!this.durationValid) {
+      this.status = 'The plan must contain 1 slide totaling exactly 1,200 seconds.';
+      return;
+    }
+    void this.confirmPlan();
+  }
+
+  private async confirmPlan(): Promise<void> {
+    const headers = await this.authenticatedHeaders();
+    if (!headers) return;
+    this.api.updatePlan(this.presentationId, this.plan!, headers).subscribe({
+      next: () => this.api.approvePlan(this.presentationId, headers).subscribe({
+        next: () => {
+          this.planApproved = true;
+          this.status = 'The single-slide plan is approved. You can export the editable PowerPoint.';
+        },
+        error: () => this.status = 'Plan approval failed.',
+      }),
+      error: () => this.status = 'Plan validation failed. The plan was not approved.',
     });
   }
 
   download(): void {
-    if (!this.presentation) return;
-    const id = this.presentation.presentation_id;
-    void this.downloadPresentation(id);
-  }
-
-  private async downloadPresentation(id: string): Promise<void> {
-    const headers = await this.authenticatedHeaders();
-    if (!headers) return;
-    this.http.post<any>(`${environment.apiUrl}/api/presentations/${id}/generate`, {}, { headers }).subscribe({
-      next: () => void this.fetchDownload(id, headers),
-      error: () => this.status = 'PowerPoint export failed',
-    });
-  }
-
-  private async fetchDownload(id: string, headers: HttpHeaders): Promise<void> {
-    const response = await fetch(`${environment.apiUrl}/api/presentations/${id}/download`, {
-      headers: { Authorization: headers.get('Authorization') || '' },
-    });
-    if (!response.ok) {
-      this.status = 'PowerPoint download failed';
+    if (!this.planApproved) {
+      this.status = 'Approve the slide plan before exporting.';
       return;
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'graduation-presentation.pptx';
-    link.click();
-    URL.revokeObjectURL(url);
+    void this.exportPresentation();
+  }
+
+  private async exportPresentation(): Promise<void> {
+    const headers = await this.authenticatedHeaders();
+    if (!headers) return;
+    this.status = 'Rendering the editable PowerPoint...';
+    this.api.exportPresentation(this.presentationId, headers).subscribe({
+      next: () => this.api.downloadPresentation(this.presentationId, headers).subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'graduation-presentation.pptx';
+          link.click();
+          URL.revokeObjectURL(url);
+          this.status = 'PowerPoint downloaded.';
+        },
+        error: () => this.status = 'PowerPoint download failed.',
+      }),
+      error: () => this.status = 'PowerPoint export failed.',
+    });
+  }
+
+  sectionLabel(section: ReportSection): string {
+    return section.section_number ? `${section.section_number} ${section.title}` : section.title;
+  }
+
+  sectionIndent(section: ReportSection): number {
+    let depth = 0;
+    let parentId = section.parent_id;
+    while (parentId) {
+      depth += 1;
+      parentId = this.sections.find((candidate) => candidate.section_id === parentId)?.parent_id ?? null;
+    }
+    return Math.min(depth, 4) * 22;
+  }
+
+  treatmentLabel(treatment: ContentTreatment): string {
+    return treatment.replaceAll('_', ' ');
+  }
+
+  private async authenticatedHeaders(): Promise<HttpHeaders | null> {
+    if (this.googleToken) return new HttpHeaders({ Authorization: `Bearer ${this.googleToken}` });
+    const msal = await this.getMsal();
+    if (!msal) return new HttpHeaders();
+    if (!this.signedIn) {
+      this.status = 'Sign in before using the application';
+      return null;
+    }
+    const account = msal.getAllAccounts()[0];
+    if (!account) {
+      this.status = 'Sign in before using the application';
+      return null;
+    }
+    const result = await msal.acquireTokenSilent({ account, scopes: [environment.apiScope] });
+    return new HttpHeaders({ Authorization: `Bearer ${result.accessToken}` });
   }
 }
