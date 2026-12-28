@@ -14,3 +14,11 @@ google_client_id=$(escape_json "${APP_GOOGLE_CLIENT_ID:-}")
 printf 'window.__APP_CONFIG__ = {"apiUrl":"%s","msalClientId":"%s","tenantId":"%s","apiScope":"%s","googleClientId":"%s"};\n' \
   "$api_url" "$msal_client_id" "$tenant_id" "$api_scope" "$google_client_id" \
   > /usr/share/nginx/html/assets/runtime-config.js
+  
+OUTPUT_DIR="${OUTPUT_DIR:-dist/graduation-ui/browser}"
+
+mkdir -p "$OUTPUT_DIR/assets"
+
+printf 'window.__APP_CONFIG__ = {"apiUrl":"%s","msalClientId":"%s","tenantId":"%s","apiScope":"%s","googleClientId":"%s"};\n' \
+  "$api_url" "$msal_client_id" "$tenant_id" "$api_scope" "$google_client_id" \
+  > "$OUTPUT_DIR/assets/runtime-config.js"
