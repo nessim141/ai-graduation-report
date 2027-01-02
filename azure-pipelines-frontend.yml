@@ -1,0 +1,72 @@
+
+# Frontend CI Pipeline
+# File: azure-pipelines-frontend.yml
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - frontend/graduation-ui/**
+      - azure-pipelines-frontend.yml
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  NODE_VERSION: '22.x'
+  NPM_CACHE_DIR: $(Pipeline.Workspace)/.npm
+  FRONTEND_IMAGE: ai-graduation-frontend:$(Build.BuildId)
+
+steps:
+  # 1. Checkout repository
+  - checkout: self
+    displayName: Checkout repository
+
+  # 2. Install Node.js
+  - task: NodeTool@0
+    displayName: Install Node.js 22
+    inputs:
+      versionSpec: $(NODE_VERSION)
+
+  # 3. Configure npm cache
+  - script: |
+      npm config set cache $(NPM_CACHE_DIR) --global
+      npm config get cache
+    displayName: Configure npm cache
+
+  # 4. Restore dependency cache
+  - task: Cache@2
+    displayName: Cache npm dependencies
+    inputs:
+      key: 'npm | "$(Agent.OS)" | frontend/graduation-ui/package-lock.json'
+      restoreKeys: |
+        npm | "$(Agent.OS)"
+      path: $(NPM_CACHE_DIR)
+
+  # 5. Install exact dependencies from package-lock.json
+  - script: |
+      npm ci
+    displayName: Install frontend dependencies
+    workingDirectory: frontend/graduation-ui
+
+  # 6. Run frontend tests
+  - script: |
+      npm test
+    displayName: Run frontend tests
+    workingDirectory: frontend/graduation-ui
+
+  # 7. Build Angular production bundle
+  - script: |
+      npm run build -- --configuration production
+    displayName: Build Angular application
+    workingDirectory: frontend/graduation-ui
+
+  # 8. Build frontend Docker image
+  - script: |
+      docker build \
+        --tag $(FRONTEND_IMAGE) \
+        --file frontend/graduation-ui/Dockerfile \
+        frontend/graduation-ui
+    displayName: Build frontend Docker image
