@@ -1,0 +1,187 @@
+
+# Repository Security Pipeline
+# File: azure-pipelines-security.yml
+
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '22.x'
+
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.cache/pip
+  NPM_CACHE_DIR: $(Pipeline.Workspace)/.npm
+  ODC_DATA_DIR: $(Pipeline.Workspace)/odc-data
+
+steps:
+  # 1. Checkout complete Git history for secret scanning
+  - checkout: self
+    displayName: Checkout complete repository history
+    fetchDepth: 0
+
+  # 2. Prepare report directory
+  - script: |
+      mkdir -p "$(Build.ArtifactStagingDirectory)/security-reports"
+    displayName: Prepare security reports
+
+  # =====================================================
+  # SECRET SCANNING - GITLEAKS
+  # =====================================================
+
+  - script: |
+      docker run --rm \
+        -v "$(Build.SourcesDirectory):/repo" \
+        ghcr.io/gitleaks/gitleaks:latest \
+        git --redact \
+        --report-format sarif \
+        --report-path /repo/gitleaks-report.sarif \
+        --exit-code 1 \
+        --log-opts="--all" \
+        /repo
+    displayName: Detect secrets with Gitleaks
+    condition: succeededOrFailed()
+
+  - script: |
+      if [ -f "$(Build.SourcesDirectory)/gitleaks-report.sarif" ]; then
+        cp "$(Build.SourcesDirectory)/gitleaks-report.sarif" \
+          "$(Build.ArtifactStagingDirectory)/security-reports/"
+      fi
+    displayName: Collect Gitleaks report
+    condition: succeededOrFailed()
+
+  # =====================================================
+  # SAST - SEMGREP
+  # =====================================================
+
+  - task: UsePythonVersion@0
+    displayName: Install Python for security tools
+    inputs:
+      versionSpec: $(PYTHON_VERSION)
+
+  - task: Cache@2
+    displayName: Cache Python security dependencies
+    inputs:
+      key: 'security-pip | "$(Agent.OS)"'
+      restoreKeys: |
+        security-pip | "$(Agent.OS)"
+      path: $(PIP_CACHE_DIR)
+
+  - script: |
+      python -m pip install --upgrade pip
+      python -m pip install semgrep pip-audit
+    displayName: Install Python security tools
+    env:
+      PIP_CACHE_DIR: $(PIP_CACHE_DIR)
+
+  - script: |
+      semgrep scan \
+        --config p/owasp-top-ten \
+        --sarif \
+        --sarif-output="$(Build.ArtifactStagingDirectory)/security-reports/semgrep.sarif" \
+        --error \
+        backend frontend/graduation-ui infrastructure
+    displayName: Run Semgrep SAST
+    condition: succeededOrFailed()
+
+  # =====================================================
+  # SCA - PIP AUDIT
+  # =====================================================
+
+  - script: |
+      pip-audit \
+        -r backend/requirements-dev.txt \
+        --format json \
+        --output "$(Build.ArtifactStagingDirectory)/security-reports/pip-audit.json"
+    displayName: Audit Python dependencies
+    condition: succeededOrFailed()
+
+  # =====================================================
+  # SCA - NPM AUDIT
+  # =====================================================
+
+  - task: NodeTool@0
+    displayName: Install Node.js for dependency audit
+    inputs:
+      versionSpec: $(NODE_VERSION)
+
+  - task: Cache@2
+    displayName: Cache npm packages
+    inputs:
+      key: 'security-npm | "$(Agent.OS)" | frontend/graduation-ui/package-lock.json'
+      restoreKeys: |
+        security-npm | "$(Agent.OS)"
+      path: $(NPM_CACHE_DIR)
+
+  - script: |
+      npm ci
+    displayName: Install frontend dependencies
+    workingDirectory: frontend/graduation-ui
+    env:
+      npm_config_cache: $(NPM_CACHE_DIR)
+
+  - script: |
+      npm audit \
+        --audit-level=high \
+        --json \
+        > "$(Build.ArtifactStagingDirectory)/security-reports/npm-audit.json"
+    displayName: Audit npm dependencies
+    condition: succeededOrFailed()
+    workingDirectory: frontend/graduation-ui
+
+  # =====================================================
+  # SCA - OWASP DEPENDENCY-CHECK
+  # =====================================================
+
+  - task: Cache@2
+    displayName: Cache OWASP vulnerability database
+    inputs:
+      key: 'dependency-check | "$(Agent.OS)" | odc-13.1.0'
+      restoreKeys: |
+        dependency-check | "$(Agent.OS)"
+      path: $(ODC_DATA_DIR)
+
+  - script: |
+      mkdir -p "$(ODC_DATA_DIR)"
+
+      DC_ARGS=(
+        --scan /src
+        --enableExperimental
+        --failOnCVSS 7
+        --format ALL
+        --out /report
+        --data /usr/share/dependency-check/data
+      )
+
+      if [ -n "${NVD_API_KEY:-}" ] && \
+         [ "${NVD_API_KEY}" != '$(NVD_API_KEY)' ]; then
+        DC_ARGS+=(--nvdApiKey "$NVD_API_KEY")
+      fi
+
+      docker run --rm \
+        -e user="$(id -un)" \
+        -v "$(Build.SourcesDirectory):/src" \
+        -v "$(Build.ArtifactStagingDirectory)/security-reports/dependency-check:/report" \
+        -v "$(ODC_DATA_DIR):/usr/share/dependency-check/data" \
+        owasp/dependency-check:13.1.0 \
+        "${DC_ARGS[@]}"
+    displayName: Run OWASP Dependency-Check
+    condition: succeededOrFailed()
+    env:
+      NVD_API_KEY: $(NVD_API_KEY)
+
+  # =====================================================
+  # PUBLISH SECURITY REPORTS
+  # =====================================================
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish security reports
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/security-reports
+      artifact: security-reports
+      publishLocation: pipeline
