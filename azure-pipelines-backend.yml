@@ -1,0 +1,77 @@
+
+# Backend CI Pipeline
+# File: azure-pipelines-backend.yml
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - backend/**
+      - azure-pipelines-backend.yml
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PYTHON_VERSION: '3.12'
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.cache/pip
+  BACKEND_IMAGE: ai-graduation-backend:$(Build.BuildId)
+
+steps:
+  # 1. Download the repository
+  - checkout: self
+    displayName: Checkout repository
+
+  # 2. Select Python
+  - task: UsePythonVersion@0
+    displayName: Use Python 3.12
+    inputs:
+      versionSpec: $(PYTHON_VERSION)
+      addToPath: true
+
+  # 3. Cache downloaded Python packages
+  - task: Cache@2
+    displayName: Cache Python dependencies
+    inputs:
+      key: 'pip | "$(Agent.OS)" | backend/requirements.txt | backend/requirements-dev.txt'
+      restoreKeys: |
+        pip | "$(Agent.OS)"
+      path: $(PIP_CACHE_DIR)
+
+  # 4. Install runtime and development dependencies
+  - script: |
+      python -m pip install --upgrade pip
+      python -m pip install -r requirements-dev.txt
+    displayName: Install backend dependencies
+    workingDirectory: backend
+    env:
+      PIP_CACHE_DIR: $(PIP_CACHE_DIR)
+
+  # 5. Run backend tests
+  - script: |
+      mkdir -p "$(Common.TestResultsDirectory)"
+      python -m pytest tests -v \
+        --junitxml="$(Common.TestResultsDirectory)/backend-tests.xml"
+    displayName: Run backend tests
+    workingDirectory: backend
+
+  # 6. Publish test results to Azure DevOps
+  - task: PublishTestResults@2
+    displayName: Publish backend test results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: backend-tests.xml
+      searchFolder: $(Common.TestResultsDirectory)
+      failTaskOnFailedTests: true
+      testRunTitle: Backend Pytest Results
+
+  # 7. Build the backend Docker image
+  - script: |
+      docker build \
+        --tag $(BACKEND_IMAGE) \
+        --file backend/Dockerfile \
+        backend
+    displayName: Build backend Docker image
