@@ -18,6 +18,7 @@ variables:
   PYTHON_VERSION: '3.12'
   PIP_CACHE_DIR: $(Pipeline.Workspace)/.cache/pip
   BACKEND_IMAGE: ai-graduation-backend:$(Build.BuildId)
+  TRIVY_CACHE_DIR: $(Pipeline.Workspace)/.trivy-cache
 
 steps:
   # 1. Download the repository
@@ -75,3 +76,57 @@ steps:
         --file backend/Dockerfile \
         backend
     displayName: Build backend Docker image
+
+  
+  # 8. Cache Trivy vulnerability database
+  - task: Cache@2
+    displayName: Cache Trivy database
+    inputs:
+      key: 'trivy | "$(Agent.OS)" | 0.77.0'
+      restoreKeys: |
+        trivy | "$(Agent.OS)"
+      path: $(TRIVY_CACHE_DIR)
+
+  # 9. Scan backend image for vulnerabilities
+  - script: |
+      mkdir -p "$(TRIVY_CACHE_DIR)"
+      mkdir -p "$(Build.ArtifactStagingDirectory)/security-reports"
+
+      docker run --rm \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$(TRIVY_CACHE_DIR):/root/.cache/" \
+        -v "$(Build.ArtifactStagingDirectory)/security-reports:/reports" \
+        aquasec/trivy:0.77.0 \
+        image \
+        --scanners vuln \
+        --severity HIGH,CRITICAL \
+        --exit-code 1 \
+        --format json \
+        --output /reports/backend-trivy.json \
+        $(BACKEND_IMAGE)
+    displayName: Scan backend image with Trivy
+    condition: succeededOrFailed()
+
+  # 10. Generate backend SBOM
+  - script: |
+      docker run --rm \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$(TRIVY_CACHE_DIR):/root/.cache/" \
+        -v "$(Build.ArtifactStagingDirectory)/security-reports:/reports" \
+        aquasec/trivy:0.77.0 \
+        image \
+        --format cyclonedx \
+        --output /reports/backend-sbom.cdx.json \
+        $(BACKEND_IMAGE)
+    displayName: Generate backend SBOM
+    condition: succeededOrFailed()
+
+  # 11. Publish security reports
+  - task: PublishPipelineArtifact@1
+    displayName: Publish backend security reports
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/security-reports
+      artifact: backend-security-reports
+      publishLocation: pipeline
+

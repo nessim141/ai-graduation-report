@@ -18,6 +18,7 @@ variables:
   NODE_VERSION: '22.x'
   NPM_CACHE_DIR: $(Pipeline.Workspace)/.npm
   FRONTEND_IMAGE: ai-graduation-frontend:$(Build.BuildId)
+  TRIVY_CACHE_DIR: $(Pipeline.Workspace)/.trivy-cache
 
 steps:
   # 1. Checkout repository
@@ -70,3 +71,57 @@ steps:
         --file frontend/graduation-ui/Dockerfile \
         frontend/graduation-ui
     displayName: Build frontend Docker image
+
+  
+  # 8. Cache Trivy vulnerability database
+  - task: Cache@2
+    displayName: Cache Trivy database
+    inputs:
+      key: 'trivy | "$(Agent.OS)" | 0.77.0'
+      restoreKeys: |
+        trivy | "$(Agent.OS)"
+      path: $(TRIVY_CACHE_DIR)
+
+  # 9. Scan frontend image for vulnerabilities
+  - script: |
+      mkdir -p "$(TRIVY_CACHE_DIR)"
+      mkdir -p "$(Build.ArtifactStagingDirectory)/security-reports"
+
+      docker run --rm \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$(TRIVY_CACHE_DIR):/root/.cache/" \
+        -v "$(Build.ArtifactStagingDirectory)/security-reports:/reports" \
+        aquasec/trivy:0.77.0 \
+        image \
+        --scanners vuln \
+        --severity HIGH,CRITICAL \
+        --exit-code 1 \
+        --format json \
+        --output /reports/frontend-trivy.json \
+        $(FRONTEND_IMAGE)
+    displayName: Scan frontend image with Trivy
+    condition: succeededOrFailed()
+
+  # 10. Generate frontend SBOM
+  - script: |
+      docker run --rm \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$(TRIVY_CACHE_DIR):/root/.cache/" \
+        -v "$(Build.ArtifactStagingDirectory)/security-reports:/reports" \
+        aquasec/trivy:0.77.0 \
+        image \
+        --format cyclonedx \
+        --output /reports/frontend-sbom.cdx.json \
+        $(FRONTEND_IMAGE)
+    displayName: Generate frontend SBOM
+    condition: succeededOrFailed()
+
+  # 11. Publish security reports
+  - task: PublishPipelineArtifact@1
+    displayName: Publish frontend security reports
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/security-reports
+      artifact: frontend-security-reports
+      publishLocation: pipeline
+

@@ -1,0 +1,30 @@
+{
+  "data": {
+    "subscriptionId": "3ffabeb7-fa57-413e-8f75-1143fb81e77e",
+    "subscriptionName": "Azure for Students",
+    "environment": "AzureCloud",
+    "scopeLevel": "Subscription",
+    "creationMode": "Manual"
+  },
+  "name": "sc-azuredevops-acr-mi",
+  "type": "AzureRM",
+  "url": "https://management.azure.com/",
+  "authorization": {
+    "parameters": {
+      "tenantid": "dbd6664d-4eb9-46eb-99d8-5c43ba153c61",
+      "serviceprincipalid": "61649681-1cdc-41f4-9839-0a0e01437a8d"
+    },
+    "scheme": "WorkloadIdentityFederation"
+  },
+  "isShared": false,
+  "isReady": true,
+  "serviceEndpointProjectReferences": [
+    {
+      "projectReference": {
+        "id": "9793f16a-5d6d-4b5f-acbe-8b597f31c143",
+        "name": "nessimsaid"
+      },
+      "name": "sc-azuredevops-acr-mi"
+    }
+  ]
+}

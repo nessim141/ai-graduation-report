@@ -17,7 +17,7 @@ variables:
   PIP_CACHE_DIR: $(Pipeline.Workspace)/.cache/pip
   NPM_CACHE_DIR: $(Pipeline.Workspace)/.npm
   ODC_DATA_DIR: $(Pipeline.Workspace)/odc-data
-
+  
 steps:
   # 1. Checkout complete Git history for secret scanning
   - checkout: self
